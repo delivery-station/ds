@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/delivery-station/ds/pkg/types"
 )
 
 // buildTestPlugin creates a real executable plugin for testing
@@ -98,6 +100,18 @@ func TestNewExecutor(t *testing.T) {
 
 	if executor.timeout != 5*time.Minute {
 		t.Errorf("expected default timeout 5m, got %v", executor.timeout)
+	}
+}
+
+func TestNewExecutorTimeoutFromConfig(t *testing.T) {
+	for _, want := range []time.Duration{0, 20 * time.Minute} {
+		cfg := &types.Config{Plugins: types.PluginsConfig{Timeout: &want}}
+		if got := NewExecutor(NewManager(t.TempDir()), cfg).timeout; got != want {
+			t.Errorf("expected timeout %v, got %v", want, got)
+		}
+	}
+	if got := NewExecutor(NewManager(t.TempDir()), &types.Config{}).timeout; got != 5*time.Minute {
+		t.Errorf("expected the default timeout for an unset value, got %v", got)
 	}
 }
 

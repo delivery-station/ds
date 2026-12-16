@@ -24,14 +24,18 @@ type Executor struct {
 
 // NewExecutor creates a new plugin executor
 func NewExecutor(manager *Manager, cfg *types.Config) *Executor {
+	timeout := 5 * time.Minute // Default 5 minute timeout
+	if cfg != nil && cfg.Plugins.Timeout != nil {
+		timeout = *cfg.Plugins.Timeout
+	}
 	return &Executor{
 		manager: manager,
 		config:  cfg,
-		timeout: 5 * time.Minute, // Default 5 minute timeout
+		timeout: timeout,
 	}
 }
 
-// SetTimeout sets the execution timeout
+// SetTimeout sets the execution timeout (0 = no timeout)
 func (e *Executor) SetTimeout(timeout time.Duration) {
 	e.timeout = timeout
 }
@@ -110,7 +114,10 @@ func (e *Executor) runPlugin(pluginName string, info *types.PluginInfo, operatio
 		return nil, 1, fmt.Errorf("plugin does not implement PluginProtocol")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), e.timeout)
+	ctx, cancel := context.Background(), context.CancelFunc(func() {})
+	if e.timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, e.timeout)
+	}
 	if e.config != nil {
 		// Create a filtered copy of the config for the plugin
 		// We only want to provide settings relevant to THIS plugin

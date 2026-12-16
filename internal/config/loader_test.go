@@ -48,6 +48,40 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadPluginsTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "default", want: 5 * time.Minute},
+		{name: "from environment", env: "20m", want: 20 * time.Minute},
+		{name: "no timeout", env: "0", want: 0},
+		{name: "negative", env: "-1m", wantErr: true},
+		{name: "not a duration", env: "soon", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DS_PLUGINS_TIMEOUT", tt.env)
+			loader := &Loader{viper: viper.New(), home: staticHomeDir{path: t.TempDir()}}
+			cfg, err := loader.Load()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load failed: %v", err)
+			}
+			if cfg.Plugins.Timeout == nil || *cfg.Plugins.Timeout != tt.want {
+				t.Errorf("expected timeout %v, got %v", tt.want, cfg.Plugins.Timeout)
+			}
+		})
+	}
+}
+
 func TestExpandString(t *testing.T) {
 	loader := NewLoaderWithHome(staticHomeDir{path: t.TempDir()})
 
