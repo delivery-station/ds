@@ -617,6 +617,23 @@ func parseDuration(s string) (time.Duration, error) {
 	return time.ParseDuration(s)
 }
 
+// FormatDuration renders a duration in the form parseDuration reads back,
+// using whole days where possible (e.g. "7d", "5m", "1h30m", "0s").
+func FormatDuration(d time.Duration) string {
+	const day = 24 * time.Hour
+	if d != 0 && d%day == 0 {
+		return strconv.FormatInt(int64(d/day), 10) + "d"
+	}
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
 // getDefaultPluginDir returns the platform-specific default plugin directory
 func (l *Loader) getDefaultPluginDir() string {
 	home := homedir.Resolve(l.home)

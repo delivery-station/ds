@@ -125,6 +125,30 @@ func TestLoadPluginsTimeoutFromFile(t *testing.T) {
 	}
 }
 
+func TestFormatDurationRoundTrips(t *testing.T) {
+	tests := map[time.Duration]string{
+		0:                             "0s",
+		30 * time.Second:              "30s",
+		5 * time.Minute:               "5m",
+		90 * time.Minute:              "1h30m",
+		2 * time.Hour:                 "2h",
+		7 * 24 * time.Hour:            "7d",
+		36 * time.Hour:                "36h",
+		1500 * time.Millisecond:       "1.5s",
+		24*time.Hour + 30*time.Second: "24h0m30s",
+	}
+	for d, want := range tests {
+		got := FormatDuration(d)
+		if got != want {
+			t.Errorf("FormatDuration(%v) = %q, want %q", d, got, want)
+		}
+		back, err := parseDuration(got)
+		if err != nil || back != d {
+			t.Errorf("parseDuration(%q) = %v, %v; want %v", got, back, err, d)
+		}
+	}
+}
+
 func TestExpandString(t *testing.T) {
 	loader := NewLoaderWithHome(staticHomeDir{path: t.TempDir()})
 
