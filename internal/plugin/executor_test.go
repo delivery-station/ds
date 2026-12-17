@@ -645,3 +645,37 @@ func main() {
 		t.Errorf("expected timeout exit code 124, got %d", exitCode)
 	}
 }
+
+func TestRunPluginNegativeTimeoutExpiresAtOnce(t *testing.T) {
+	executor := NewExecutor(NewManager(t.TempDir()), nil)
+	executor.SetTimeout(-time.Second)
+
+	// The path does not exist: a negative timeout must fail before the plugin is started
+	_, exitCode, err := executor.runPlugin("missing", &types.PluginInfo{Path: filepath.Join(t.TempDir(), "missing")}, "run", nil)
+	if exitCode != 124 || err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("expected a timeout with exit code 124, got %d, %v", exitCode, err)
+	}
+}
+
+func TestRunPluginTimeoutCoversStartup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the plugin")
+	}
+	// A plugin that never completes the go-plugin handshake
+	path := filepath.Join(t.TempDir(), "ds-hang")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	executor := NewExecutor(NewManager(t.TempDir()), nil)
+	executor.SetTimeout(time.Second)
+
+	start := time.Now()
+	_, exitCode, err := executor.runPlugin("hang", &types.PluginInfo{Path: path}, "run", nil)
+	if exitCode != 124 || err == nil || !strings.Contains(err.Error(), "timed out after 1s") {
+		t.Fatalf("expected a timeout with exit code 124, got %d, %v", exitCode, err)
+	}
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Errorf("startup was not bounded by the timeout: took %v", elapsed)
+	}
+}

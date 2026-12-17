@@ -149,6 +149,19 @@ func TestFormatDurationRoundTrips(t *testing.T) {
 	}
 }
 
+func TestParseDurationRejectsBadDays(t *testing.T) {
+	for _, in := range []string{"5xd", "d", "1.5.5d", "nand", "infd", "200000d", "-200000d", "1e300d"} {
+		if got, err := parseDuration(in); err == nil {
+			t.Errorf("parseDuration(%q) = %v, want an error", in, got)
+		}
+	}
+	for in, want := range map[string]time.Duration{"1.5d": 36 * time.Hour, "-1d": -24 * time.Hour, "100000d": 100000 * 24 * time.Hour} {
+		if got, err := parseDuration(in); err != nil || got != want {
+			t.Errorf("parseDuration(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+}
+
 func TestExpandString(t *testing.T) {
 	loader := NewLoaderWithHome(staticHomeDir{path: t.TempDir()})
 

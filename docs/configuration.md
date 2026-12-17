@@ -105,7 +105,7 @@ plugins:
     - registry: "registry.example.com/plugins"
       version_constraint: ">=1.0.0"
   
-  # Plugin execution timeout (0 = no timeout)
+  # Limit for one plugin run, startup included (0 = no timeout)
   timeout: "5m"
   
   # Enable plugin context passing (for inter-plugin communication)
@@ -361,6 +361,9 @@ View configuration in JSON format:
 ds config show --format json
 ```
 
+Credential tokens and passwords are shown as `REDACTED`; add `--show-secrets` to print them.
+Durations are printed as `5m` or `7d`, the same form the configuration file accepts.
+
 ## Size Format
 
 Size values support the following units:
@@ -556,7 +559,7 @@ plugins:
   timeout: "10m"  # Increase for slow operations
 ```
 
-The same can be set with `DS_PLUGINS_TIMEOUT=10m`. The value needs a unit (`300` alone is rejected, use `300s`); `0` disables the timeout, and a negative value is a configuration error.
+The same can be set with `DS_PLUGINS_TIMEOUT=10m`. The value needs a unit (`300` alone is rejected, use `300s`); `0` disables the timeout, and a negative value is a configuration error. The timeout covers starting the plugin as well as running it; with `0`, starting a plugin is still limited to one minute.
 
 ## See Also
 

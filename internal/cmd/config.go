@@ -13,6 +13,7 @@ import (
 
 var (
 	configOutputFormat string
+	configShowSecrets  bool
 )
 
 // configCmd represents the config command
@@ -28,7 +29,8 @@ var configShowCmd = &cobra.Command{
 	Use:   "show",
 	Short: "Show effective configuration",
 	Long: `Display the effective configuration after merging all sources
-(defaults, config file, environment variables, and CLI flags).`,
+(defaults, config file, environment variables, and CLI flags).
+Credential tokens and passwords are hidden unless --show-secrets is given.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		loader := config.NewLoader()
 		cfg, err := loader.Load()
@@ -36,7 +38,7 @@ var configShowCmd = &cobra.Command{
 			return fmt.Errorf("failed to load configuration: %w", err)
 		}
 
-		output, err := renderConfig(cfg, configOutputFormat)
+		output, err := renderConfig(cfg, configOutputFormat, configShowSecrets)
 		if err != nil {
 			return err
 		}
@@ -46,57 +48,114 @@ var configShowCmd = &cobra.Command{
 	},
 }
 
+// redactedValue replaces credential secrets in `ds config show` unless --show-secrets is given
+const redactedValue = "REDACTED"
+
 // renderConfig formats cfg for display. Durations are shown as "5m" or "7d"
-// rather than in nanoseconds, so the YAML output can be used as a config file.
+// rather than in nanoseconds, so they read back as configuration values.
+// Credential tokens and passwords are replaced unless showSecrets is set.
 // types.Config itself keeps its encoding: plugins decode it from the host's JSON payload.
-func renderConfig(cfg *types.Config, format string) ([]byte, error) {
-	durations := []struct {
-		yamlPath, jsonPath [2]string
-		value              *time.Duration
-	}{
-		{[2]string{"cache", "ttl"}, [2]string{"Cache", "TTL"}, &cfg.Cache.TTL},
-		{[2]string{"plugins", "timeout"}, [2]string{"Plugins", "Timeout"}, cfg.Plugins.Timeout},
+func renderConfig(cfg *types.Config, format string, showSecrets bool) ([]byte, error) {
+	if !showSecrets {
+		cfg = redactSecrets(cfg)
 	}
 
+	var output []byte
+	var err error
 	switch format {
 	case "json":
-		raw, err := json.Marshal(cfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to format configuration: %w", err)
-		}
-		var doc map[string]any
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			return nil, fmt.Errorf("failed to format configuration: %w", err)
-		}
-		for _, d := range durations {
-			if section, ok := doc[d.jsonPath[0]].(map[string]any); ok && d.value != nil {
-				section[d.jsonPath[1]] = config.FormatDuration(*d.value)
-			}
-		}
-		output, err := json.MarshalIndent(doc, "", "  ")
-		if err != nil {
-			return nil, fmt.Errorf("failed to format configuration: %w", err)
-		}
-		return output, nil
+		output, err = json.MarshalIndent(newJSONConfigView(cfg), "", "  ")
 	case "yaml":
-		var doc yaml.Node
-		if err := doc.Encode(cfg); err != nil {
-			return nil, fmt.Errorf("failed to format configuration: %w", err)
-		}
-		for _, d := range durations {
-			if node := yamlLookup(&doc, d.yamlPath[:]...); node != nil && d.value != nil {
-				node.SetString(config.FormatDuration(*d.value))
-				node.Style = yaml.DoubleQuotedStyle
-			}
-		}
-		output, err := yaml.Marshal(&doc)
-		if err != nil {
-			return nil, fmt.Errorf("failed to format configuration: %w", err)
-		}
-		return output, nil
+		output, err = renderConfigYAML(cfg)
 	default:
 		return nil, fmt.Errorf("unsupported output format: %s (use json or yaml)", format)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to format configuration: %w", err)
+	}
+	return output, nil
+}
+
+// redactSecrets returns a copy of cfg with credential tokens and passwords replaced.
+func redactSecrets(cfg *types.Config) *types.Config {
+	redacted := *cfg
+	redacted.Auth.Credentials = make([]types.Credential, len(cfg.Auth.Credentials))
+	for i, cred := range cfg.Auth.Credentials {
+		if cred.Token != "" {
+			cred.Token = redactedValue
+		}
+		if cred.Password != "" {
+			cred.Password = redactedValue
+		}
+		redacted.Auth.Credentials[i] = cred
+	}
+	if cfg.Auth.Credentials == nil {
+		redacted.Auth.Credentials = nil
+	}
+	return &redacted
+}
+
+// jsonConfigView is types.Config as `ds config show -f json` prints it: the same
+// fields in the same order, with durations as strings. The embedded structs keep
+// every other field; the outer TTL and Timeout fields hide the embedded ones.
+type jsonConfigView struct {
+	Registry types.RegistryConfig
+	Auth     types.AuthConfig
+	Cache    jsonCacheView
+	Logging  types.LoggingConfig
+	Proxy    types.ProxyConfig
+	Plugins  jsonPluginsView
+	Settings map[string]map[string]interface{}
+}
+
+type jsonCacheView struct {
+	types.CacheConfig
+	TTL string
+}
+
+type jsonPluginsView struct {
+	types.PluginsConfig
+	Timeout *string
+}
+
+func newJSONConfigView(cfg *types.Config) jsonConfigView {
+	view := jsonConfigView{
+		Registry: cfg.Registry,
+		Auth:     cfg.Auth,
+		Cache:    jsonCacheView{CacheConfig: cfg.Cache, TTL: config.FormatDuration(cfg.Cache.TTL)},
+		Logging:  cfg.Logging,
+		Proxy:    cfg.Proxy,
+		Plugins:  jsonPluginsView{PluginsConfig: cfg.Plugins},
+		Settings: cfg.Settings,
+	}
+	if cfg.Plugins.Timeout != nil {
+		timeout := config.FormatDuration(*cfg.Plugins.Timeout)
+		view.Plugins.Timeout = &timeout
+	}
+	return view
+}
+
+// renderConfigYAML encodes cfg as YAML, then rewrites the duration values in place
+// so the key order stays that of the struct.
+func renderConfigYAML(cfg *types.Config) ([]byte, error) {
+	var doc yaml.Node
+	if err := doc.Encode(cfg); err != nil {
+		return nil, err
+	}
+	durations := []struct {
+		path  []string
+		value *time.Duration
+	}{
+		{[]string{"cache", "ttl"}, &cfg.Cache.TTL},
+		{[]string{"plugins", "timeout"}, cfg.Plugins.Timeout},
+	}
+	for _, d := range durations {
+		if node := yamlLookup(&doc, d.path...); node != nil && d.value != nil {
+			node.SetString(config.FormatDuration(*d.value))
+			node.Style = yaml.DoubleQuotedStyle
+		}
+	}
+	return yaml.Marshal(&doc)
 }
 
 // yamlLookup returns the value node at the given mapping keys, or nil.
@@ -177,4 +236,5 @@ func init() {
 
 	// Flags for show command
 	configShowCmd.Flags().StringVarP(&configOutputFormat, "format", "f", "yaml", "Output format (yaml or json)")
+	configShowCmd.Flags().BoolVar(&configShowSecrets, "show-secrets", false, "Show credential tokens and passwords instead of "+redactedValue)
 }

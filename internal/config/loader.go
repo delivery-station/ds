@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -605,12 +606,17 @@ func parseDuration(s string) (time.Duration, error) {
 
 	// Handle day units (not supported by time.ParseDuration)
 	if strings.HasSuffix(s, "d") {
-		daysStr := strings.TrimSuffix(s, "d")
-		var daysFloat float64
-		if _, err := fmt.Sscanf(daysStr, "%f", &daysFloat); err != nil {
+		// ParseFloat rejects trailing junk ("5xd") that Sscanf would ignore
+		days, err := strconv.ParseFloat(strings.TrimSuffix(s, "d"), 64)
+		if err != nil || math.IsNaN(days) || math.IsInf(days, 0) {
 			return 0, fmt.Errorf("invalid duration format: %s", s)
 		}
-		return time.Duration(daysFloat * 24 * float64(time.Hour)), nil
+		// Converting an out-of-range float to time.Duration is platform dependent
+		const maxDays = float64(math.MaxInt64) / float64(24*time.Hour)
+		if math.Abs(days) >= maxDays {
+			return 0, fmt.Errorf("duration out of range: %s", s)
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
 	}
 
 	// Use standard time.ParseDuration for other units
