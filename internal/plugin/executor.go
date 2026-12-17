@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,7 +25,7 @@ type Executor struct {
 
 // NewExecutor creates a new plugin executor
 func NewExecutor(manager *Manager, cfg *types.Config) *Executor {
-	timeout := 5 * time.Minute // Default 5 minute timeout
+	timeout := types.DefaultPluginTimeout
 	if cfg != nil && cfg.Plugins.Timeout != nil {
 		timeout = *cfg.Plugins.Timeout
 	}
@@ -139,8 +140,8 @@ func (e *Executor) runPlugin(pluginName string, info *types.PluginInfo, operatio
 
 	result, err := dsPlugin.Execute(ctx, operation, args)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return nil, 124, fmt.Errorf("plugin execution timed out")
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, 124, fmt.Errorf("plugin execution timed out after %s (raise plugins.timeout or DS_PLUGINS_TIMEOUT; 0 disables the timeout)", e.timeout)
 		}
 		return nil, 1, fmt.Errorf("plugin execution failed: %w", err)
 	}

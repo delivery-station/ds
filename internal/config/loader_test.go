@@ -82,6 +82,49 @@ func TestLoadPluginsTimeout(t *testing.T) {
 	}
 }
 
+func TestLoadPluginsTimeoutFromFile(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "duration", value: `"15m"`, want: 15 * time.Minute},
+		{name: "days", value: `"1d"`, want: 24 * time.Hour},
+		{name: "zero", value: `0`, want: 0},
+		{name: "blank means default", value: `""`, want: types.DefaultPluginTimeout},
+		{name: "number without unit", value: `300`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DS_PLUGINS_TIMEOUT", "") // keep the caller's environment out of the result
+			home := t.TempDir()
+			dir := filepath.Join(home, ".config", "ds")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			content := []byte("plugins:\n  timeout: " + tt.value + "\n")
+			if err := os.WriteFile(filepath.Join(dir, "config.yaml"), content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			loader := &Loader{viper: viper.New(), home: staticHomeDir{path: home}}
+			cfg, err := loader.Load()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load failed: %v", err)
+			}
+			if cfg.Plugins.Timeout == nil || *cfg.Plugins.Timeout != tt.want {
+				t.Errorf("expected timeout %v, got %v", tt.want, cfg.Plugins.Timeout)
+			}
+		})
+	}
+}
+
 func TestExpandString(t *testing.T) {
 	loader := NewLoaderWithHome(staticHomeDir{path: t.TempDir()})
 

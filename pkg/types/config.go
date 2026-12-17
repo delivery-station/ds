@@ -55,6 +55,9 @@ type ProxyConfig struct {
 	NoProxy    string `mapstructure:"no_proxy" yaml:"no_proxy,omitempty"`
 }
 
+// DefaultPluginTimeout is how long one plugin execution may run when plugins.timeout is not set
+const DefaultPluginTimeout = 5 * time.Minute
+
 // PluginsConfig contains plugin management settings
 type PluginsConfig struct {
 	Dir         string          `mapstructure:"dir" yaml:"dir"`

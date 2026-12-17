@@ -76,7 +76,10 @@ func (l *Loader) Load() (*types.Config, error) {
 		l.viper.Set("cache.ttl", duration)
 	}
 
-	if timeoutStr := l.viper.GetString("plugins.timeout"); timeoutStr != "" {
+	// A blank plugins.timeout (e.g. `timeout: ""`) means the default, not an unmarshal error
+	if timeoutStr := strings.TrimSpace(l.viper.GetString("plugins.timeout")); timeoutStr == "" {
+		l.viper.Set("plugins.timeout", types.DefaultPluginTimeout)
+	} else {
 		duration, err := parseDuration(timeoutStr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid plugins.timeout: %w", err)
@@ -145,7 +148,7 @@ func (l *Loader) LoadDefaults() {
 	// Plugin defaults
 	l.viper.SetDefault("plugins.dir", l.getDefaultPluginDir())
 	l.viper.SetDefault("plugins.auto_install", true)
-	l.viper.SetDefault("plugins.timeout", "5m")
+	l.viper.SetDefault("plugins.timeout", types.DefaultPluginTimeout.String())
 	l.viper.SetDefault("plugins.sources", []types.PluginSource{})
 	l.viper.SetDefault("plugins.signature.mode", "permissive")
 	l.viper.SetDefault("plugins.signature.allow_unsigned", true)

@@ -556,6 +556,8 @@ plugins:
   timeout: "10m"  # Increase for slow operations
 ```
 
+The same can be set with `DS_PLUGINS_TIMEOUT=10m`. The value needs a unit (`300` alone is rejected, use `300s`); `0` disables the timeout, and a negative value is a configuration error.
+
 ## See Also
 
 - [Architecture](architecture.md) - System design and components
