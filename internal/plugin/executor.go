@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,16 +25,29 @@ type Executor struct {
 
 // NewExecutor creates a new plugin executor
 func NewExecutor(manager *Manager, cfg *types.Config) *Executor {
+	timeout := types.DefaultPluginTimeout
+	if cfg != nil && cfg.Plugins.Timeout != nil {
+		timeout = *cfg.Plugins.Timeout
+	}
 	return &Executor{
 		manager: manager,
 		config:  cfg,
-		timeout: 5 * time.Minute, // Default 5 minute timeout
+		timeout: timeout,
 	}
 }
 
-// SetTimeout sets the execution timeout
+// pluginStartTimeout bounds starting a plugin and its handshake, also when
+// plugins.timeout is 0; a shorter plugins.timeout applies instead.
+const pluginStartTimeout = time.Minute
+
+// SetTimeout sets the limit for one plugin run, startup included.
+// 0 means no timeout; a negative value makes every run time out at once.
 func (e *Executor) SetTimeout(timeout time.Duration) {
 	e.timeout = timeout
+}
+
+func (e *Executor) timeoutError() error {
+	return fmt.Errorf("plugin execution timed out after %s (raise plugins.timeout or DS_PLUGINS_TIMEOUT; 0 disables the timeout)", e.timeout)
 }
 
 // ExecutePlugin executes a plugin with the given arguments
@@ -84,6 +98,19 @@ func (e *Executor) runPlugin(pluginName string, info *types.PluginInfo, operatio
 		return nil, 1, fmt.Errorf("no operation specified")
 	}
 
+	// The timeout covers the whole run: starting the plugin, the handshake and Execute.
+	// 0 means no timeout; a negative value has already expired.
+	if e.timeout < 0 {
+		return nil, 124, e.timeoutError()
+	}
+	ctx, cancel := context.Background(), context.CancelFunc(func() {})
+	startTimeout := pluginStartTimeout
+	if e.timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, e.timeout)
+		startTimeout = min(startTimeout, e.timeout)
+	}
+	defer cancel()
+
 	client := plugin.NewClient(&plugin.ClientConfig{
 		HandshakeConfig: pkgplugin.Handshake,
 		Plugins:         pkgplugin.PluginMap,
@@ -91,12 +118,17 @@ func (e *Executor) runPlugin(pluginName string, info *types.PluginInfo, operatio
 		AllowedProtocols: []plugin.Protocol{
 			plugin.ProtocolGRPC,
 		},
-		Logger: log.Named("plugin-executor"),
+		Logger:       log.Named("plugin-executor"),
+		StartTimeout: startTimeout,
 	})
 	defer client.Kill()
 
 	rpcClient, err := client.Client()
 	if err != nil {
+		// ctx was created first with the same limit, so it has expired when startup timed out
+		if ctx.Err() != nil {
+			return nil, 124, e.timeoutError()
+		}
 		return nil, 1, fmt.Errorf("failed to connect to plugin: %w", err)
 	}
 
@@ -110,7 +142,6 @@ func (e *Executor) runPlugin(pluginName string, info *types.PluginInfo, operatio
 		return nil, 1, fmt.Errorf("plugin does not implement PluginProtocol")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), e.timeout)
 	if e.config != nil {
 		// Create a filtered copy of the config for the plugin
 		// We only want to provide settings relevant to THIS plugin
@@ -128,12 +159,11 @@ func (e *Executor) runPlugin(pluginName string, info *types.PluginInfo, operatio
 
 		ctx = types.WithHostConfigPayload(ctx, &filteredConfig)
 	}
-	defer cancel()
 
 	result, err := dsPlugin.Execute(ctx, operation, args)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return nil, 124, fmt.Errorf("plugin execution timed out")
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, 124, e.timeoutError()
 		}
 		return nil, 1, fmt.Errorf("plugin execution failed: %w", err)
 	}

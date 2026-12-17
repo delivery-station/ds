@@ -48,6 +48,120 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadPluginsTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "default", want: 5 * time.Minute},
+		{name: "from environment", env: "20m", want: 20 * time.Minute},
+		{name: "no timeout", env: "0", want: 0},
+		{name: "negative", env: "-1m", wantErr: true},
+		{name: "not a duration", env: "soon", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DS_PLUGINS_TIMEOUT", tt.env)
+			loader := &Loader{viper: viper.New(), home: staticHomeDir{path: t.TempDir()}}
+			cfg, err := loader.Load()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load failed: %v", err)
+			}
+			if cfg.Plugins.Timeout == nil || *cfg.Plugins.Timeout != tt.want {
+				t.Errorf("expected timeout %v, got %v", tt.want, cfg.Plugins.Timeout)
+			}
+		})
+	}
+}
+
+func TestLoadPluginsTimeoutFromFile(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "duration", value: `"15m"`, want: 15 * time.Minute},
+		{name: "days", value: `"1d"`, want: 24 * time.Hour},
+		{name: "zero", value: `0`, want: 0},
+		{name: "blank means default", value: `""`, want: types.DefaultPluginTimeout},
+		{name: "number without unit", value: `300`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DS_PLUGINS_TIMEOUT", "") // keep the caller's environment out of the result
+			home := t.TempDir()
+			dir := filepath.Join(home, ".config", "ds")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			content := []byte("plugins:\n  timeout: " + tt.value + "\n")
+			if err := os.WriteFile(filepath.Join(dir, "config.yaml"), content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			loader := &Loader{viper: viper.New(), home: staticHomeDir{path: home}}
+			cfg, err := loader.Load()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load failed: %v", err)
+			}
+			if cfg.Plugins.Timeout == nil || *cfg.Plugins.Timeout != tt.want {
+				t.Errorf("expected timeout %v, got %v", tt.want, cfg.Plugins.Timeout)
+			}
+		})
+	}
+}
+
+func TestFormatDurationRoundTrips(t *testing.T) {
+	tests := map[time.Duration]string{
+		0:                             "0s",
+		30 * time.Second:              "30s",
+		5 * time.Minute:               "5m",
+		90 * time.Minute:              "1h30m",
+		2 * time.Hour:                 "2h",
+		7 * 24 * time.Hour:            "7d",
+		36 * time.Hour:                "36h",
+		1500 * time.Millisecond:       "1.5s",
+		24*time.Hour + 30*time.Second: "24h0m30s",
+	}
+	for d, want := range tests {
+		got := FormatDuration(d)
+		if got != want {
+			t.Errorf("FormatDuration(%v) = %q, want %q", d, got, want)
+		}
+		back, err := parseDuration(got)
+		if err != nil || back != d {
+			t.Errorf("parseDuration(%q) = %v, %v; want %v", got, back, err, d)
+		}
+	}
+}
+
+func TestParseDurationRejectsBadDays(t *testing.T) {
+	for _, in := range []string{"5xd", "d", "1.5.5d", "nand", "infd", "200000d", "-200000d", "1e300d"} {
+		if got, err := parseDuration(in); err == nil {
+			t.Errorf("parseDuration(%q) = %v, want an error", in, got)
+		}
+	}
+	for in, want := range map[string]time.Duration{"1.5d": 36 * time.Hour, "-1d": -24 * time.Hour, "100000d": 100000 * 24 * time.Hour} {
+		if got, err := parseDuration(in); err != nil || got != want {
+			t.Errorf("parseDuration(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+}
+
 func TestExpandString(t *testing.T) {
 	loader := NewLoaderWithHome(staticHomeDir{path: t.TempDir()})
 

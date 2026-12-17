@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -76,6 +77,17 @@ func (l *Loader) Load() (*types.Config, error) {
 		l.viper.Set("cache.ttl", duration)
 	}
 
+	// A blank plugins.timeout (e.g. `timeout: ""`) means the default, not an unmarshal error
+	if timeoutStr := strings.TrimSpace(l.viper.GetString("plugins.timeout")); timeoutStr == "" {
+		l.viper.Set("plugins.timeout", types.DefaultPluginTimeout)
+	} else {
+		duration, err := parseDuration(timeoutStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid plugins.timeout: %w", err)
+		}
+		l.viper.Set("plugins.timeout", duration)
+	}
+
 	// Unmarshal into config struct
 	if err := l.viper.Unmarshal(&config); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
@@ -137,6 +149,7 @@ func (l *Loader) LoadDefaults() {
 	// Plugin defaults
 	l.viper.SetDefault("plugins.dir", l.getDefaultPluginDir())
 	l.viper.SetDefault("plugins.auto_install", true)
+	l.viper.SetDefault("plugins.timeout", types.DefaultPluginTimeout.String())
 	l.viper.SetDefault("plugins.sources", []types.PluginSource{})
 	l.viper.SetDefault("plugins.signature.mode", "permissive")
 	l.viper.SetDefault("plugins.signature.allow_unsigned", true)
@@ -474,6 +487,9 @@ func (l *Loader) Validate(config *types.Config) error {
 	if config.Plugins.Dir == "" {
 		return fmt.Errorf("plugins.dir cannot be empty")
 	}
+	if config.Plugins.Timeout != nil && *config.Plugins.Timeout < 0 {
+		return fmt.Errorf("plugins.timeout cannot be negative")
+	}
 
 	// Validate signature mode
 	if config.Plugins.Signature.Mode != "" {
@@ -590,16 +606,38 @@ func parseDuration(s string) (time.Duration, error) {
 
 	// Handle day units (not supported by time.ParseDuration)
 	if strings.HasSuffix(s, "d") {
-		daysStr := strings.TrimSuffix(s, "d")
-		var daysFloat float64
-		if _, err := fmt.Sscanf(daysStr, "%f", &daysFloat); err != nil {
+		// ParseFloat rejects trailing junk ("5xd") that Sscanf would ignore
+		days, err := strconv.ParseFloat(strings.TrimSuffix(s, "d"), 64)
+		if err != nil || math.IsNaN(days) || math.IsInf(days, 0) {
 			return 0, fmt.Errorf("invalid duration format: %s", s)
 		}
-		return time.Duration(daysFloat * 24 * float64(time.Hour)), nil
+		// Converting an out-of-range float to time.Duration is platform dependent
+		const maxDays = float64(math.MaxInt64) / float64(24*time.Hour)
+		if math.Abs(days) >= maxDays {
+			return 0, fmt.Errorf("duration out of range: %s", s)
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
 	}
 
 	// Use standard time.ParseDuration for other units
 	return time.ParseDuration(s)
+}
+
+// FormatDuration renders a duration in the form parseDuration reads back,
+// using whole days where possible (e.g. "7d", "5m", "1h30m", "0s").
+func FormatDuration(d time.Duration) string {
+	const day = 24 * time.Hour
+	if d != 0 && d%day == 0 {
+		return strconv.FormatInt(int64(d/day), 10) + "d"
+	}
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // getDefaultPluginDir returns the platform-specific default plugin directory

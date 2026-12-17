@@ -55,12 +55,17 @@ type ProxyConfig struct {
 	NoProxy    string `mapstructure:"no_proxy" yaml:"no_proxy,omitempty"`
 }
 
+// DefaultPluginTimeout is how long one plugin execution may run when plugins.timeout is not set
+const DefaultPluginTimeout = 5 * time.Minute
+
 // PluginsConfig contains plugin management settings
 type PluginsConfig struct {
 	Dir         string          `mapstructure:"dir" yaml:"dir"`
 	AutoInstall bool            `mapstructure:"auto_install" yaml:"auto_install"`
 	Sources     []PluginSource  `mapstructure:"sources" yaml:"sources,omitempty"`
 	Signature   SignatureConfig `mapstructure:"signature" yaml:"signature,omitempty"`
+	// Timeout limits one plugin execution: 0 is no limit, nil the default of 5 minutes
+	Timeout *time.Duration `mapstructure:"timeout" yaml:"timeout,omitempty"`
 }
 
 // SignatureConfig contains digital signature verification settings
